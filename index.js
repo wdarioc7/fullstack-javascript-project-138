@@ -1,10 +1,10 @@
-import path from 'node:path';
-import { mkdir, writeFile } from 'node:fs/promises';
-import axios from 'axios';
+import path from "node:path";
+import { mkdir, writeFile } from "node:fs/promises";
+import axios from "axios";
 
 const buildFilename = (url) => {
   const { host, pathname } = new URL(url);
-  const normalized = `${host}${pathname}`.replace(/[^a-zA-Z0-9]/g, '-');
+  const normalized = `${host}${pathname}`.replace(/[^a-zA-Z0-9]/g, "-");
 
   return `${normalized}.html`;
 };
