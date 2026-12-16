@@ -2,19 +2,42 @@ name: CI
 
 on:
   push:
-    branches: ["**"]
+    branches:
+      - main
+      - develop
+      - quality
   pull_request:
+    branches:
+      - main
+      - develop
+      - quality
 
 jobs:
-  quality:
+  build:
+    name: Build and test
     runs-on: ubuntu-latest
+
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: npm
-      - run: npm install
-      - run: npm run lint
-      - run: npm run format:check
-      - run: npm test
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Verify Oxlint permissions
+        run: chmod +x node_modules/.bin/oxlint
+
+      - name: Run lint
+        run: npm run lint
+
+      - name: Check formatting
+        run: npm run format:check
+
+      - name: Run unit tests
+        run: npm test
