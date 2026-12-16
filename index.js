@@ -1,31 +1,42 @@
-import path from "node:path";
-import { mkdir, writeFile } from "node:fs/promises";
 import axios from "axios";
 import * as cheerio from "cheerio";
+import { mkdir, writeFile } from "node:fs/promises";
+import path from "node:path";
 
 const sanitize = (value) => value.replace(/[^a-zA-Z0-9]/g, "-");
 
 const buildPageFilename = (url) => {
-  const { host, pathname } = new URL(url);
-  return `${sanitize(`${host}${pathname}`)}.html`;
+  const parsedUrl = new URL(url);
+
+  return `${sanitize(`${parsedUrl.host}${parsedUrl.pathname}`)}.html`;
 };
 
 const buildAssetFilename = (url) => {
   const parsedUrl = new URL(url);
-  const extension = path.extname(parsedUrl.pathname).toLowerCase();
+  const pathname = parsedUrl.pathname;
+  const extension = path.posix.extname(pathname);
 
-  if (![".png", ".jpg", ".jpeg"].includes(extension)) {
-    return null;
-  }
+  const pathnameWithoutExtension = extension ? pathname.slice(0, -extension.length) : pathname;
 
-  const pathnameWithoutExtension = parsedUrl.pathname.slice(0, -extension.length);
-  return `${sanitize(`${parsedUrl.host}${pathnameWithoutExtension}`)}${extension}`;
+  const filename = sanitize(`${parsedUrl.host}${pathnameWithoutExtension}`);
+
+  return extension ? `${filename}${extension}` : filename;
+};
+
+const isLocalResource = (resourceUrl, pageUrl) => {
+  const resourceHost = resourceUrl.hostname.toLowerCase();
+  const pageHost = pageUrl.hostname.toLowerCase();
+
+  return resourceHost === pageHost || resourceHost.endsWith(`.${pageHost}`);
 };
 
 const pageLoader = (url, outputDir = process.cwd()) => {
+  const pageUrl = new URL(url);
   const pageFilename = buildPageFilename(url);
   const pagePath = path.resolve(outputDir, pageFilename);
+
   const assetsDirectoryName = `${pageFilename.slice(0, -".html".length)}_files`;
+
   const assetsPath = path.join(outputDir, assetsDirectoryName);
 
   return mkdir(outputDir, { recursive: true })
@@ -34,34 +45,69 @@ const pageLoader = (url, outputDir = process.cwd()) => {
       const $ = cheerio.load(data);
       const assets = new Map();
 
-      $("img[src]").each((_, element) => {
-        const source = $(element).attr("src");
+      const processResource = (element, attribute, onlyLocal = false) => {
+        const source = $(element).attr(attribute);
+
+        if (!source) {
+          return;
+        }
 
         try {
-          const absoluteUrl = new URL(source, url).href;
+          const resourceUrl = new URL(source, pageUrl);
+
+          if (!["http:", "https:"].includes(resourceUrl.protocol)) {
+            return;
+          }
+
+          // Las imágenes mantienen la descarga de recursos externos.
+          // Los recursos link y script solo se descargan si son locales.
+          if (onlyLocal && !isLocalResource(resourceUrl, pageUrl)) {
+            return;
+          }
+
+          const absoluteUrl = resourceUrl.href;
           const filename = buildAssetFilename(absoluteUrl);
 
-          if (filename) {
-            assets.set(absoluteUrl, filename);
-            $(element).attr("src", `${assetsDirectoryName}/${filename}`);
-          }
+          assets.set(absoluteUrl, filename);
+
+          $(element).attr(attribute, `${assetsDirectoryName}/${filename}`);
         } catch {
-          // Keep invalid image URLs unchanged.
+          // Mantener referencias inválidas sin modificaciones.
         }
+      };
+
+      // Descargar imágenes locales y externas.
+      $("img[src]").each((_, element) => {
+        processResource(element, "src");
       });
 
-      const downloads = [...assets.entries()].map(([assetUrl, filename]) =>
-        axios
-          .get(assetUrl, { responseType: "arraybuffer" })
-          .then(({ data: imageData }) =>
-            mkdir(assetsPath, { recursive: true }).then(() =>
-              writeFile(path.join(assetsPath, filename), imageData),
-            ),
-          ),
-      );
+      // Descargar recursos link del mismo dominio o subdominios.
+      $("link[href]").each((_, element) => {
+        processResource(element, "href", true);
+      });
+
+      // Descargar scripts del mismo dominio o subdominios.
+      $("script[src]").each((_, element) => {
+        processResource(element, "src", true);
+      });
+
+      // Descargar todos los recursos identificados.
+      const downloads = [...assets.entries()].map(([assetUrl, filename]) => {
+        return axios
+          .get(assetUrl, {
+            responseType: "arraybuffer",
+          })
+          .then(({ data: resourceData }) => {
+            return mkdir(assetsPath, { recursive: true }).then(() => {
+              return writeFile(path.join(assetsPath, filename), resourceData);
+            });
+          });
+      });
 
       return Promise.all(downloads)
-        .then(() => writeFile(pagePath, $.html()))
+        .then(() => {
+          return writeFile(pagePath, $.html());
+        })
         .then(() => pagePath);
     });
 };
