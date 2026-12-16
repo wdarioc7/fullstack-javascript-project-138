@@ -1,17 +1,16 @@
+import axios from "axios";
+import "axios-debug-log";
+import * as cheerio from "cheerio";
+import createDebug from "debug";
+import { mkdir, writeFile } from "node:fs/promises";
+import path from "node:path";
 
-import axios from 'axios';
-import 'axios-debug-log';
-import * as cheerio from 'cheerio';
-import createDebug from 'debug';
-import { mkdir, writeFile } from 'node:fs/promises';
-import path from 'node:path';
+const log = createDebug("page-loader");
+const logRequest = createDebug("page-loader:request");
+const logAsset = createDebug("page-loader:asset");
+const logError = createDebug("page-loader:error");
 
-const log = createDebug('page-loader');
-const logRequest = createDebug('page-loader:request');
-const logAsset = createDebug('page-loader:asset');
-const logError = createDebug('page-loader:error');
-
-const sanitize = (value) => value.replace(/[^a-zA-Z0-9]/g, '-');
+const sanitize = (value) => value.replace(/[^a-zA-Z0-9]/g, "-");
 
 const buildPageFilename = (url) => {
   const parsedUrl = new URL(url);
@@ -22,9 +21,7 @@ const buildAssetFilename = (url) => {
   const parsedUrl = new URL(url);
   const extension = path.posix.extname(parsedUrl.pathname);
 
-  const pathname = extension
-    ? parsedUrl.pathname.slice(0, -extension.length)
-    : parsedUrl.pathname;
+  const pathname = extension ? parsedUrl.pathname.slice(0, -extension.length) : parsedUrl.pathname;
 
   const filename = sanitize(`${parsedUrl.host}${pathname}`);
 
@@ -35,8 +32,7 @@ const isLocalResource = (resourceUrl, pageUrl) => {
   const resourceHost = resourceUrl.hostname.toLowerCase();
   const pageHost = pageUrl.hostname.toLowerCase();
 
-  return resourceHost === pageHost ||
-    resourceHost.endsWith(`.${pageHost}`);
+  return resourceHost === pageHost || resourceHost.endsWith(`.${pageHost}`);
 };
 
 const createError = (message, cause) => {
@@ -46,17 +42,16 @@ const createError = (message, cause) => {
 };
 
 const requestResource = (url, config = {}) => {
-  logRequest('Requesting: %s', url);
+  logRequest("Requesting: %s", url);
 
-  return axios.get(url, config)
+  return axios
+    .get(url, config)
     .then((response) => {
       if (response.status !== 200) {
-        throw createError(
-          `HTTP ${response.status} while downloading "${url}".`,
-        );
+        throw createError(`HTTP ${response.status} while downloading "${url}".`);
       }
 
-      logRequest('Request successful: %s', url);
+      logRequest("Request successful: %s", url);
       return response;
     })
     .catch((error) => {
@@ -65,25 +60,16 @@ const requestResource = (url, config = {}) => {
       }
 
       if (error.response) {
-        throw createError(
-          `HTTP ${error.response.status} while downloading "${url}".`,
-          error,
-        );
+        throw createError(`HTTP ${error.response.status} while downloading "${url}".`, error);
       }
 
-      throw createError(
-        `Network error while downloading "${url}": ${error.message}`,
-        error,
-      );
+      throw createError(`Network error while downloading "${url}": ${error.message}`, error);
     });
 };
 
 const saveFile = (filepath, content, description) => {
   return writeFile(filepath, content).catch((error) => {
-    throw createError(
-      `Unable to save ${description} at "${filepath}": ${error.message}`,
-      error,
-    );
+    throw createError(`Unable to save ${description} at "${filepath}": ${error.message}`, error);
   });
 };
 
@@ -92,13 +78,12 @@ const pageLoader = (url, outputDir = process.cwd()) => {
   const pageFilename = buildPageFilename(url);
   const pagePath = path.resolve(outputDir, pageFilename);
 
-  const assetsDirectoryName =
-    `${pageFilename.slice(0, -'.html'.length)}_files`;
+  const assetsDirectoryName = `${pageFilename.slice(0, -".html".length)}_files`;
 
   const assetsPath = path.join(outputDir, assetsDirectoryName);
 
-  log('Starting page download: %s', url);
-  log('Output directory: %s', path.resolve(outputDir));
+  log("Starting page download: %s", url);
+  log("Output directory: %s", path.resolve(outputDir));
 
   return mkdir(outputDir, { recursive: true })
     .catch((error) => {
@@ -109,7 +94,7 @@ const pageLoader = (url, outputDir = process.cwd()) => {
     })
     .then(() => requestResource(url))
     .then(({ data }) => {
-      log('Page downloaded: %s', url);
+      log("Page downloaded: %s", url);
 
       const $ = cheerio.load(data);
       const assets = new Map();
@@ -122,12 +107,12 @@ const pageLoader = (url, outputDir = process.cwd()) => {
         try {
           const resourceUrl = new URL(source, pageUrl);
 
-          if (!['http:', 'https:'].includes(resourceUrl.protocol)) {
+          if (!["http:", "https:"].includes(resourceUrl.protocol)) {
             return;
           }
 
           if (onlyLocal && !isLocalResource(resourceUrl, pageUrl)) {
-            logAsset('Skipping external resource: %s', resourceUrl.href);
+            logAsset("Skipping external resource: %s", resourceUrl.href);
             return;
           }
 
@@ -136,77 +121,65 @@ const pageLoader = (url, outputDir = process.cwd()) => {
 
           assets.set(absoluteUrl, filename);
 
-          $(element).attr(
-            attribute,
-            `${assetsDirectoryName}/${filename}`,
-          );
+          $(element).attr(attribute, `${assetsDirectoryName}/${filename}`);
 
-          logAsset('Resource queued: %s', absoluteUrl);
+          logAsset("Resource queued: %s", absoluteUrl);
         } catch (error) {
           logError('Invalid resource URL "%s": %s', source, error.message);
         }
       };
 
-      $('img[src]').each((_, element) => {
-        processResource(element, 'src');
+      $("img[src]").each((_, element) => {
+        processResource(element, "src");
       });
 
-      $('link[href]').each((_, element) => {
-        processResource(element, 'href', true);
+      $("link[href]").each((_, element) => {
+        processResource(element, "href", true);
       });
 
-      $('script[src]').each((_, element) => {
-        processResource(element, 'src', true);
+      $("script[src]").each((_, element) => {
+        processResource(element, "src", true);
       });
 
-      log('Resources identified: %d', assets.size);
+      log("Resources identified: %d", assets.size);
 
-      const downloads = [...assets.entries()].map(
-        ([assetUrl, filename]) => {
-          return requestResource(assetUrl, {
-            responseType: 'arraybuffer',
-          }).then(({ data: resourceData }) => {
-            return mkdir(assetsPath, { recursive: true })
-              .catch((error) => {
-                throw createError(
-                  `Unable to create assets directory "${assetsPath}": ${error.message}`,
-                  error,
-                );
-              })
-              .then(() => {
-                const assetPath = path.join(assetsPath, filename);
+      const downloads = [...assets.entries()].map(([assetUrl, filename]) => {
+        return requestResource(assetUrl, {
+          responseType: "arraybuffer",
+        }).then(({ data: resourceData }) => {
+          return mkdir(assetsPath, { recursive: true })
+            .catch((error) => {
+              throw createError(
+                `Unable to create assets directory "${assetsPath}": ${error.message}`,
+                error,
+              );
+            })
+            .then(() => {
+              const assetPath = path.join(assetsPath, filename);
 
-                return saveFile(
-                  assetPath,
-                  resourceData,
-                  `resource "${assetUrl}"`,
-                );
-              })
-              .then(() => {
-                logAsset('Resource saved: %s', path.join(assetsPath, filename));
-              });
-          });
-        },
-      );
+              return saveFile(assetPath, resourceData, `resource "${assetUrl}"`);
+            })
+            .then(() => {
+              logAsset("Resource saved: %s", path.join(assetsPath, filename));
+            });
+        });
+      });
 
       return Promise.all(downloads)
         .then(() => saveFile(pagePath, $.html(), `page "${url}"`))
         .then(() => {
-          log('Page saved successfully: %s', pagePath);
+          log("Page saved successfully: %s", pagePath);
           return pagePath;
         });
     })
     .catch((error) => {
-      logError('Page loader failed for %s: %s', url, error.message);
+      logError("Page loader failed for %s: %s", url, error.message);
 
       if (error.isPageLoaderError) {
         throw error;
       }
 
-      throw createError(
-        `Unexpected error while processing "${url}": ${error.message}`,
-        error,
-      );
+      throw createError(`Unexpected error while processing "${url}": ${error.message}`, error);
     });
 };
 
