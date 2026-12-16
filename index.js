@@ -2,6 +2,7 @@ import axios from "axios";
 import "axios-debug-log";
 import * as cheerio from "cheerio";
 import createDebug from "debug";
+import Listr from "listr";
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 
@@ -14,6 +15,7 @@ const sanitize = (value) => value.replace(/[^a-zA-Z0-9]/g, "-");
 
 const buildPageFilename = (url) => {
   const parsedUrl = new URL(url);
+
   return `${sanitize(`${parsedUrl.host}${parsedUrl.pathname}`)}.html`;
 };
 
@@ -38,6 +40,7 @@ const isLocalResource = (resourceUrl, pageUrl) => {
 const createError = (message, cause) => {
   const error = new Error(message, { cause });
   error.isPageLoaderError = true;
+
   return error;
 };
 
@@ -52,6 +55,7 @@ const requestResource = (url, config = {}) => {
       }
 
       logRequest("Request successful: %s", url);
+
       return response;
     })
     .catch((error) => {
@@ -79,7 +83,6 @@ const pageLoader = (url, outputDir = process.cwd()) => {
   const pagePath = path.resolve(outputDir, pageFilename);
 
   const assetsDirectoryName = `${pageFilename.slice(0, -".html".length)}_files`;
-
   const assetsPath = path.join(outputDir, assetsDirectoryName);
 
   log("Starting page download: %s", url);
@@ -143,32 +146,47 @@ const pageLoader = (url, outputDir = process.cwd()) => {
 
       log("Resources identified: %d", assets.size);
 
-      const downloads = [...assets.entries()].map(([assetUrl, filename]) => {
-        return requestResource(assetUrl, {
-          responseType: "arraybuffer",
-        }).then(({ data: resourceData }) => {
-          return mkdir(assetsPath, { recursive: true })
-            .catch((error) => {
-              throw createError(
-                `Unable to create assets directory "${assetsPath}": ${error.message}`,
-                error,
-              );
-            })
-            .then(() => {
-              const assetPath = path.join(assetsPath, filename);
+      const tasks = [...assets.entries()].map(([assetUrl, filename]) => ({
+        title: `Downloading ${assetUrl}`,
 
-              return saveFile(assetPath, resourceData, `resource "${assetUrl}"`);
+        task: () => {
+          return requestResource(assetUrl, {
+            responseType: "arraybuffer",
+          })
+            .then(({ data: resourceData }) => {
+              return mkdir(assetsPath, { recursive: true })
+                .catch((error) => {
+                  throw createError(
+                    `Unable to create assets directory "${assetsPath}": ${error.message}`,
+                    error,
+                  );
+                })
+                .then(() => {
+                  const assetPath = path.join(assetsPath, filename);
+
+                  return saveFile(assetPath, resourceData, `resource "${assetUrl}"`);
+                });
             })
             .then(() => {
               logAsset("Resource saved: %s", path.join(assetsPath, filename));
             });
-        });
+        },
+      }));
+
+      const downloadTasks = new Listr(tasks, {
+        concurrent: true,
       });
 
-      return Promise.all(downloads)
-        .then(() => saveFile(pagePath, $.html(), `page "${url}"`))
+      return downloadTasks
+        .run()
+        .then(() => {
+          log("All resources downloaded successfully");
+
+          return saveFile(pagePath, $.html(), `page "${url}"`);
+        })
         .then(() => {
           log("Page saved successfully: %s", pagePath);
+
           return pagePath;
         });
     })
