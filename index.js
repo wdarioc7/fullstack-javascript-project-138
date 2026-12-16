@@ -1,7 +1,14 @@
 import axios from "axios";
+import "axios-debug-log";
 import * as cheerio from "cheerio";
+import createDebug from "debug";
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
+
+const log = createDebug("page-loader");
+const logRequest = createDebug("page-loader:request");
+const logAsset = createDebug("page-loader:asset");
+const logError = createDebug("page-loader:error");
 
 const sanitize = (value) => value.replace(/[^a-zA-Z0-9]/g, "-");
 
@@ -39,9 +46,19 @@ const pageLoader = (url, outputDir = process.cwd()) => {
 
   const assetsPath = path.join(outputDir, assetsDirectoryName);
 
+  log("Starting page download");
+  log("Page URL: %s", url);
+  log("Output directory: %s", path.resolve(outputDir));
+  log("Page file: %s", pagePath);
+
   return mkdir(outputDir, { recursive: true })
-    .then(() => axios.get(url))
+    .then(() => {
+      logRequest("Requesting page: %s", url);
+      return axios.get(url);
+    })
     .then(({ data }) => {
+      log("Page downloaded successfully: %s", url);
+
       const $ = cheerio.load(data);
       const assets = new Map();
 
@@ -56,12 +73,12 @@ const pageLoader = (url, outputDir = process.cwd()) => {
           const resourceUrl = new URL(source, pageUrl);
 
           if (!["http:", "https:"].includes(resourceUrl.protocol)) {
+            logAsset("Skipping unsupported protocol: %s", source);
             return;
           }
 
-          // Las imágenes mantienen la descarga de recursos externos.
-          // Los recursos link y script solo se descargan si son locales.
           if (onlyLocal && !isLocalResource(resourceUrl, pageUrl)) {
+            logAsset("Skipping external resource: %s", resourceUrl.href);
             return;
           }
 
@@ -71,44 +88,68 @@ const pageLoader = (url, outputDir = process.cwd()) => {
           assets.set(absoluteUrl, filename);
 
           $(element).attr(attribute, `${assetsDirectoryName}/${filename}`);
-        } catch {
-          // Mantener referencias inválidas sin modificaciones.
+
+          logAsset("Resource queued: %s -> %s", absoluteUrl, filename);
+        } catch (error) {
+          logError('Invalid resource URL "%s": %s', source, error.message);
         }
       };
 
-      // Descargar imágenes locales y externas.
+      // Download local and external images.
       $("img[src]").each((_, element) => {
         processResource(element, "src");
       });
 
-      // Descargar recursos link del mismo dominio o subdominios.
+      // Download local link resources.
       $("link[href]").each((_, element) => {
         processResource(element, "href", true);
       });
 
-      // Descargar scripts del mismo dominio o subdominios.
+      // Download local scripts.
       $("script[src]").each((_, element) => {
         processResource(element, "src", true);
       });
 
-      // Descargar todos los recursos identificados.
+      log("Resources identified: %d", assets.size);
+
       const downloads = [...assets.entries()].map(([assetUrl, filename]) => {
+        logRequest("Requesting resource: %s", assetUrl);
+
         return axios
           .get(assetUrl, {
             responseType: "arraybuffer",
           })
           .then(({ data: resourceData }) => {
+            logAsset("Resource downloaded: %s", assetUrl);
+
             return mkdir(assetsPath, { recursive: true }).then(() => {
-              return writeFile(path.join(assetsPath, filename), resourceData);
+              const assetPath = path.join(assetsPath, filename);
+
+              return writeFile(assetPath, resourceData).then(() => {
+                logAsset("Resource saved: %s", assetPath);
+              });
             });
+          })
+          .catch((error) => {
+            logError("Failed to download resource %s: %s", assetUrl, error.message);
+
+            throw error;
           });
       });
 
       return Promise.all(downloads)
         .then(() => {
+          log("Saving page HTML: %s", pagePath);
           return writeFile(pagePath, $.html());
         })
-        .then(() => pagePath);
+        .then(() => {
+          log("Page saved successfully: %s", pagePath);
+          return pagePath;
+        });
+    })
+    .catch((error) => {
+      logError("Page loader failed for %s: %s", url, error.message);
+      throw error;
     });
 };
 
